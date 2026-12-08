@@ -64,17 +64,22 @@ name supi2: index.
 
 (* Defining an encryption function as an abstract function; 
 used with the game below and in the last steps of the protocol. *)
-abstract encI : message -> message -> message -> message.
+abstract encI : message -> message -> index -> message.
 
 name ue_key : index -> message. (*UE secret key (e.g. K_AUSF), drawn as a name; the game treats it as the unknown key*)
 
 (* a game to say the a randomise encryptions produces indist. outputs, if the key is unknown; *)
+(* LEFT-OR-RIGHT indistinguishability (standard LR-IND-CPA). The oracle now has
+   the same shape as the protocol term encI (diff(kaf, ko)) r' (ue_key SUPI),
+   so `crypto` identifies core_four1's output as an oracle call. The old
+   real-or-random shape diff(x, m) could not match diff(kaf, ko) (RIGHT = random
+   m vs RIGHT = constant ko), which is what produced the single residual. *)
+(* multi-user left-or-right: encI m r i is encryption of m with
+   randomness r under the i-th UE key, which the game keeps implicit *)
 game myIndistinguish = {
-  rnd k : message;       (* the unknown UE key *)
-  rnd m : message;       (* the random reference plaintext *)
-  oracle enc x = {
+  oracle enc (i : index, x0, x1 : message) = {
     rnd r : message;
-    return encI (diff(x, m)) r k
+    return encI (diff(x0, x1)) r i
   }
 }.
 
@@ -139,16 +144,17 @@ process AF (AF_ID: index) =
 process Core_KAF (AF_ID: index) =
    
     
-    in(Ccore, x); new r; new r'; (*  Core reads request from AF *)
+    in(Ccore, x); new r; (*  Core reads request from AF *)
     let msg = dec(x, AF_key(AF_ID)) in
     let AKID = fst(msg) in
     if (msg <> fail && AF_ID = af_id_message_to_index(snd(msg))) then (
         lock db_lock;
         try find SUPI such that (db_akid(SUPI)(AF_ID) = AKID) in (
+            new r'; (* fresh encryption randomness per reply *)
             let kaf = fKAF(db_kakma(SUPI), af_id_index_to_message(AF_ID)) in
             (* Privacy-critical reply: encrypted under the UE's secret key ue_key(SUPI),
                either the real K_AF (LEFT = success) or the error ko (RIGHT = failure). *)
-            core_four1: out(Caf, enc(<ok, (encI (diff(kaf, ko)) r' (ue_key(SUPI)))>, r, AF_key2(AF_ID))); unlock db_lock
+            core_four1: out(Caf, enc(<ok, (encI (diff(kaf, ko)) r' SUPI)>, r, AF_key2(AF_ID))); unlock db_lock
         ) else (
             unlock db_lock; core_four2: out(Cdummy, ko)
         )
@@ -182,26 +188,29 @@ system (
    indistinguishable, over an unbounded number of subscribers/AFs
    (system replicated as !_isupi !_jaf).
 
-   Same modelling fixes as the single-session file:
-   * mutex db_lock guards the shared databases (else Cannot_cut).
-   * the diff is placed in the core's reply, encI(diff(kaf,ko)) under the
-     UE's secret key ue_key(SUPI); the AF forwards it transparently. 
+   VERIFIED: checks end-to-end on Squirrel master, commit ebef0ac
+   (2026-09-29): no admits, no auxiliary trace-ordering axioms.
 
-   Game design: myIndistinguish now draws the unknown key `k` directly
-   (rnd k),  
-    ue_key is correspondingly
-   a `name`. This is what lets `crypto` discharge the equivalence in the
-   replicated setting: it collapses the whole multi-session bi-deduction to
-   a SINGLE residual scheduling goal.
+   Game: MULTI-USER left-or-right indistinguishability. encI m r i is
+   encryption of m with randomness r under the i-th UE key; the keys are
+   implicit in the primitive (they occur nowhere else in the model), and
+   the oracle enc(i,x0,x1) returns encI (diff(x0,x1)) r i. This is the
+   multi-user form of LOR-CPA (Bellare-Boldyreva-Micali, EUROCRYPT 2000),
+   equivalent to the single-key form up to a hybrid over users.
 
-   Proof status: `crypto myIndistinguish` proves the equivalence up to one
-   residual goal,
-       forall isupi0 jaf0 SUPI, not (core_four1(isupi0,jaf0,SUPI) < af_five(isupi,jaf)),
-   i.e. "no core success-output precedes the analysed AF delivery".
-   `constraints` reports this satisfiable: it is NOT a consequence of the
-   trace model, and closing it would require an ordering assumption contrary
-   to the protocol (the core's reply does precede the AF forward). This is
-   the same genuine gap as in the single-session file. 
+   Why not the single-key game of AKMA_private.sp: with one `rnd k`
+   matched against the family ue_key(SUPI), crypto requires all matched
+   keys to coincide and leaves the goal forall SUPI SUPI0, SUPI = SUPI0,
+   which is rightly unprovable here. Binding the sampling to the family
+   (k : ue_key ...) is not supported on this build (crypto.ml rejects
+   var-bound or conditional constraints on global samples), and the
+   per-case alternative is the trace-induction style of
+   examples/private-authentication-many.sp.
+
+   As in the single-session file, the reply randomness r' is drawn
+   INSIDE the try-find branch: each reply consumes fresh oracle coins.
+   The one residual crypto leaves is a componentwise tuple-inequality
+   tautology, closed by constraints.
    ===================================================================== *)
 
 global lemma anonymity (isupi:index[adv], jaf:index[adv]) :
@@ -209,8 +218,7 @@ global lemma anonymity (isupi:index[adv], jaf:index[adv]) :
 Proof.
   intro Hh. expandall.
   crypto myIndistinguish.
-  (* single residual: core_four1(...) < af_five(...) => false. Satisfiable in
-     the trace model (constraints confirms), hence not provable without an
-     unsound ordering assumption; left explicit rather than hidden. *)
-  admit.
+  (* residual: a tautology, componentwise tuple inequality *)
+  intro isupi0 jaf0 SUPI isupi1 jaf1 SUPI0 [H1 H2] Hneq.
+  constraints.
 Qed.
