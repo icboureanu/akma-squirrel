@@ -1,25 +1,24 @@
 (* =====================================================================
    AKMA -- privacy of the patched protocol (success/failure of the Ua*
-   reply is indistinguishable). 
+   reply is indistinguishable), single session.
 
+   VERIFIED: checks end-to-end on Squirrel master, commit ebef0ac
+   (2026-09-29)
 
-   * A `mutex db_lock` guards the shared databases (db_akid, db_kakma,
-     db_kausf); without it the core's `try find` over shared state is
-     rejected by the current process semantics (exception Cannot_cut).
-   
-   * 
-   Proof status: the equivalence is established by the myIndistinguish
-   game (`crypto`). Of the residual scheduling side-conditions that the
-   game leaves, five are discharged by honest, correctly-shaped single-session
-   non-interleaving facts (flow_ axioms). 
-   
-   The remaining TWO concern the core's
-   success action core_four1 and ask to prove `core_four1(SUPI) < af_five
-   => false`. `constraints` reports this satisfiable: it is NOT a
-   consequence of the trace model, and closing it would require an
-   ordering assumption CONTRARY to the protocol (the core's reply does
-   precede the AF's forward). 
-   
+   no admits, no auxiliary trace-ordering axioms. 
+
+   the only
+   assumptions are the game below and the [any] equalities (ok_not_ko,
+   dec_enc_ok, af_id_conv).
+
+   Game: left-or-right indistinguishability (LOR-CPA, Bellare et al.
+   FOCS'97), stated as in the shipped example examples/crypto/nsl.sp.
+   The oracle enc(x0,x1) returns encI (diff(x0,x1)) r k, which matches the
+   protocol term encI (diff(kaf,ko)) r' (ue_key supi1) directly.
+
+   A `mutex db_lock` guards the shared databases (db_akid, db_kakma,
+   db_kausf); without it the core's `try find` over shared state is
+   rejected by the process semantics (exception Cannot_cut).
    ===================================================================== *)
 
 (*A Privacy-Enhancing Adapdation of the AKMA protocol*)
@@ -89,19 +88,28 @@ name supi2: index.
 used with the game below and in the last steps of the protocol. *)
 abstract encI : message -> message -> message -> message.
 
-abstract ue_key : index -> message. (*some conversion functor for the game below*)
+(* The UE's secret key (K_AMF in AKMAp). It must be a NAME, not an abstract
+   function: an abstract symbol is attacker-computable, and the game's whole
+   point is that this key is unknown. *)
+name ue_key : index -> message.
 
 (* a game to say the a randomise encryptions produces indist. 
 outputs, if the key is unknown; *)
+(* LEFT-OR-RIGHT indistinguishability (standard LR-IND-CPA):
+   an encryption of x0 is indistinguishable from an encryption of x1 to an
+   attacker that does not hold the key k.
+   The oracle has the SAME shape as the protocol's privacy-critical term
+   encI (diff(kaf, ko)) r' key, so `crypto` can identify that term as an
+   oracle call (x0 := kaf, x1 := ko, r := r').  The previous real-or-random
+   game diff(x, m) could not match diff(kaf, ko): its RIGHT projection is a
+   random m, the protocol's is the constant ko, which is exactly what left the
+   `core_four1 < af_five => false` residuals behind. *)
 game myIndistinguish = {
-  rnd party : index;
-  rnd m: message;
-  oracle enc x = {
-  rnd r : message;
-  return encI (diff(x ,m)) r (ue_key(party))
+  rnd k : message;
+  oracle enc (x0, x1 : message) = {
+    rnd r : message;
+    return encI (diff(x0, x1)) r k
   }
-
-
 }.
 
 
@@ -167,12 +175,13 @@ process AF (AF_ID: index) =
 process Core_KAF (AF_ID: index) =
    
     
-    in(Ccore, x); new r; new r'; (*  Core reads request from AF *)
+    in(Ccore, x); new r; (*  Core reads request from AF *)
     let msg = dec(x, AF_key(AF_ID)) in
     let AKID = fst(msg) in
     if (msg <> fail && AF_ID = af_id_message_to_index(snd(msg))) then (
         lock db_lock;
         try find SUPI such that (db_akid(SUPI)(AF_ID) = AKID) in (
+            new r'; (* fresh encryption randomness per reply *)
             let kaf = fKAF(db_kakma(SUPI), af_id_index_to_message(AF_ID)) in
             (* Privacy-critical message. The core sends, encrypted under the UE's
                secret key ue_key(SUPI), either the real K_AF (LEFT projection =
@@ -221,32 +230,17 @@ system (
 (* Single-session, non-interleaving scheduling facts: the prior-phase      *)
 (* Registration / UE-init writes are not interleaved before the AF reply   *)
 *)
-axiom flow_ue_one1_h : not (happens(ue_one1)).
-axiom flow_uo1 : not (ue_one1 < af_five).
-axiom flow_uo2 : not (ue_one2 < af_five).
-axiom flow_uo  : not (ue_one  < af_five).
-axiom flow_co  : not (core_one < af_five).
+(* No ordering axioms are needed any more: the game's only secret is now the
+   key k = ue_key(supi1), which occurs in the protocol solely inside the encI
+   term at core_four1 (i.e. solely inside an oracle call). *)
 
 global lemma anonymity (af:index) :
   [happens(af_five)] -> equiv(frame@af_five).
 Proof.
   intro Hh. expandall.
-  crypto myIndistinguish (party: supi1).
-  (* Honest, dischargeable residuals: the registration / UE-init actions
-     are not interleaved before the AF reply. *)
-  + intro Hp. by have ? := flow_ue_one1_h.
-  + intro Hp. by have ? := flow_uo1.
-  + intro Hp. by have ? := flow_uo2.
-  + intro Hp. by have ? := flow_uo.
-  (* The two residuals below concern core_four1, the core's success-output
-     action. crypto requires "core_four1(SUPI) < af_five => false", which is
-     contrary to the intended flow (the core's reply DOES precede the AF
-     forward). They are closeable only with the secure core<->AF channel
-     premise (input@af_five = output@core_four1) that re-identifies this
-     occurrence as the game oracle; that route runs into recursive
-     bi-deduction goals on the current Squirrel. We therefore mark these two
-     explicitly rather than discharge them with an unsound ordering axiom. *)
-  + admit.
-  + intro Hp. by have ? := flow_co.
-  + admit.
+  crypto myIndistinguish.
+  (* the single residual is a tautology: the per-branch coins r'(SUPI)
+     and r'(SUPI0) are distinct names whenever SUPI <> SUPI0 *)
+  intro SUPI SUPI0 [H1 H2] Hneq.
+  constraints.
 Qed.
