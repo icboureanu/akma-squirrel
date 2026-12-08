@@ -26,29 +26,29 @@ Two things are done here:
 
 | File | Purpose | Proof style | Status |
 |------|---------|-------------|--------|
-| `AKMA.sp` | Model of **unpatched** AKMA; disproves privacy via a reachability/linkability witness. | Reachability (built-in tactics) | **Closes fully — 0 admits** |
-| `AKMA_private.sp` | Model of the **patched** AKMA; single-session privacy of the last-step reply. | Equivalence via a user-defined `crypto` game | Closes **up to 2 explicit `admit`s** |
-| `AKMA_private_replication.sp` | Same patched privacy property, **replicated** over unboundedly many subscribers/AFs. | Equivalence via a user-defined `crypto` game | Closes **up to 1 explicit `admit`** |
+| `AKMA.sp` | Model of **unpatched** AKMA; disproves privacy via a reachability/linkability witness. | Reachability (built-in tactics) | **Closes fully — 0 admits, 0 auxiliary axioms** |
+| `AKMA_private.sp` | Model of the **patched** AKMA; single-session privacy of the last-step reply. | Equivalence via a user-defined `crypto` game | **Closes fully — 0 admits, 0 auxiliary axioms** |
+| `AKMA_private_replication.sp` | Same patched privacy property, **replicated** over unboundedly many subscribers/AFs. | Equivalence via a multi-user `crypto` game | **Closes fully — 0 admits, 0 auxiliary axioms** |
 
-All three files begin with `include Core.` and were developed and checked
-against a Squirrel binary **built from source at commit `1ce3981` (June 2026)**.
+All three files begin with `include Core.` and were developed against a
+Squirrel binary built from source at commit `1ce3981` (June 2026); the versions
+in this repository were checked end-to-end (every lemma to Qed) against a
+binary built from master at commit `ebef0ac` (September 2026).
 
 ---
 
 ## Requirements
 
-- A Squirrel binary built from source at commit `1ce3981` (June 2026) or a
-  nearby revision. The scripts use current syntax; in particular they rely on:
+- A Squirrel binary built from source at commit `ebef0ac` (September 2026),
+  `1ce3981` (June 2026), or a nearby revision. The scripts use current syntax;
+  in particular they rely on:
   - `mutex` declarations and `lock`/`unlock` for shared mutable state;
   - `set postQuantumEquivs=true.` (the modern replacement for the removed
     `PostQuantumSound` option) in the equivalence files;
   - user-defined `game { ... }` blocks and the `crypto` tactic.
 - The standard `Core` library that ships with Squirrel (`include Core.`).
 
-> **Note on building Squirrel.** In our environment Squirrel was built from
-> source with the inline-test PPX dependencies stripped for OCaml 4
-> compatibility. Consult the upstream Squirrel build instructions for your
-> platform.
+Consult the upstream Squirrel build instructions for your platform.
 
 ---
 
@@ -62,9 +62,10 @@ squirrel AKMA_private.sp
 squirrel AKMA_private_replication.sp
 ```
 
-- `AKMA.sp` should report all lemmas proved with **no** admits.
-- `AKMA_private.sp` and `AKMA_private_replication.sp` complete **modulo the
-  explicit `admit`s** documented below; Squirrel will report the admitted goals.
+Every file should report all lemmas proved with **no** admits. In the two
+privacy files, the `crypto` call leaves a single side condition — a tautology
+on the per-reply randomness — which the script closes with the `constraints`
+tactic.
 
 Timeouts are set per file (`set timeout = 12.` in `AKMA.sp`, `= 30.` in the two
 privacy files); increase them if your machine is slower.
@@ -108,29 +109,59 @@ axioms.
 key (`ue_key(SUPI)`); the AF forwards the inner ciphertext transparently on the
 insecure `Ua*` and cannot tell success from failure.
 
-**Game.** A user-defined game `myIndistinguish` states that a randomised
-encryption of a fixed message or a chosen message is indistinguishable to an
-attacker who does not hold the key. The `diff` lives **inside the core's reply**:
+**Game.** A user-defined **left-or-right** game: the oracle takes two messages
+and returns a randomised encryption of one of them, under a key the attacker
+never sees.
+
+```
+game myIndistinguish = {
+  rnd k : message;
+  oracle enc (x0, x1 : message) = {
+    rnd r : message;
+    return encI (diff(x0, x1)) r k
+  }
+}.
+```
+
+The `diff` lives **inside the core's reply**:
 
 ```
 encI (diff(kaf, ko)) r' (ue_key(supi1))
 ```
 
-LEFT = real `K_AF` (success), RIGHT = error `ko` (failure).
+LEFT = real `K_AF` (success), RIGHT = error `ko` (failure). The oracle has the
+same shape as this term, so `crypto` matches it with `x0 := kaf`, `x1 := ko`,
+`r := r'`. The reply randomness `r'` is drawn **inside** the core's `try find`
+branch, so every reply consumes fresh coins, as every oracle call does.
 
 **Lemma.** `anonymity` — `equiv(frame@af_five)`, proved by
-`crypto myIndistinguish`. Five residual scheduling side-conditions are
-discharged by honest, single-session, non-interleaving `flow_*` facts. **Two**
-residual goals remain as explicit `admit`s (see below).
+`crypto myIndistinguish`. The tactic leaves one side condition, the tautology
+`SUPI <> SUPI0 => SUPI <> SUPI0` on the coins of two hypothetical replies,
+closed by `constraints`. No auxiliary axioms, no admits.
 
 ### `AKMA_private_replication.sp` — replicated (multi-session) privacy
 
 Same patch and property, but the system is replicated `!_isupi !_jaf` over
-unboundedly many subscribers and AFs. The game draws the unknown key **directly**
-(`rnd k : message`, with `ue_key` declared a `name`), following the upstream
-`examples/crypto-usenix-26/kdf.sp` idiom. This collapses the whole multi-session
-bi-deduction to a **single** residual scheduling goal, left as one explicit
-`admit`.
+unboundedly many subscribers and AFs. Replicated sessions encrypt under
+different keys (`ue_key(SUPI)`), so a single-key game cannot match them; the
+game is instead the **multi-user** left-or-right formulation (Bellare,
+Boldyreva, Micali, EUROCRYPT 2000), equivalent to the single-key notion up to
+a hybrid over users:
+
+```
+game myIndistinguish = {
+  oracle enc (i : index, x0, x1 : message) = {
+    rnd r : message;
+    return encI (diff(x0, x1)) r i
+  }
+}.
+```
+
+`encI m r i` encrypts `m` with randomness `r` under the `i`-th key; the keys
+themselves disappear from the model, since nothing else uses them. One
+`crypto` call closes the equivalence for every session at once, up to the same
+kind of tautological residual as in the single-session file, closed by
+`constraints`.
 
 ---
 
@@ -139,8 +170,8 @@ bi-deduction to a **single** residual scheduling goal, left as one explicit
 ```
 .
 ├── AKMA.sp                        # unpatched AKMA: disproves privacy (0 admits)
-├── AKMA_private.sp                # patched AKMA: single-session privacy (2 admits)
-├── AKMA_private_replication.sp    # patched AKMA: multi-session privacy (1 admit)
+├── AKMA_private.sp                # patched AKMA: single-session privacy (0 admits)
+├── AKMA_private_replication.sp    # patched AKMA: multi-session privacy (0 admits)
 └── README.md
 ```
 
@@ -157,6 +188,9 @@ bi-deduction to a **single** residual scheduling goal, left as one explicit
 - D. Baelde, A. Koutsos, J. Sauvage.
   *Foundations for Cryptographic Reductions in CCSA Logics.* CCS 2024 — the
   `crypto` / user-defined game mechanism.
+- M. Bellare, A. Boldyreva, S. Micali.
+  *Public-Key Encryption in a Multi-user Setting.* EUROCRYPT 2000 — the
+  multi-user indistinguishability notion used in the replicated file.
 - 3GPP TS 33.535 — the AKMA specification.
 
 ---
