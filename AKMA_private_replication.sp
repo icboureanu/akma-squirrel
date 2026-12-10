@@ -1,4 +1,4 @@
-(*An Adapdation of the AKMA protocol*)
+(*A 2025 patch of the AKMA protocol*)
 (* between UE, Core, AF *)
 
 (* communication steps + direcions *)
@@ -14,6 +14,8 @@
 
 to show that the attacker cannot distinguish if the UE is sent in step 5, 
 above an error or a key. this is forwarded from step 4, above
+
+done in the  current version of  Squirrel (commit ebef0ac, 29 Sept 2026)
 
 *)
 
@@ -188,8 +190,7 @@ system (
    indistinguishable, over an unbounded number of subscribers/AFs
    (system replicated as !_isupi !_jaf).
 
-   VERIFIED: checks end-to-end on Squirrel master, commit ebef0ac
-   (2026-09-29): no admits, no auxiliary trace-ordering axioms.
+   done in the  current version of  Squirrel (commit ebef0ac, 29 Sept 2026)
 
    Game: MULTI-USER left-or-right indistinguishability. encI m r i is
    encryption of m with randomness r under the i-th UE key; the keys are
@@ -209,8 +210,7 @@ system (
 
    As in the single-session file, the reply randomness r' is drawn
    INSIDE the try-find branch: each reply consumes fresh oracle coins.
-   The one residual crypto leaves is a componentwise tuple-inequality
-   tautology, closed by constraints.
+
    ===================================================================== *)
 
 global lemma anonymity (isupi:index[adv], jaf:index[adv]) :

@@ -1,14 +1,12 @@
 (* AKMA -- disproving privacy (linkability via desynchronisation).
-   Ported to current  Squirrel (commit 1ce3981, June 2026).
-
+   done in the  current version of  Squirrel (commit ebef0ac, 29 Sept 2026)
 
    * A `mutex db_lock` guards the shared AKID/KAKMA databases. The current
      process semantics reject a `try find` over mutable state that another
      parallel process writes concurrently (exception Cannot_cut). Locking the
-     state, inspired by  examples/stateful/yubikey.sp does, removes the
-     read/write conflict. 
+     state, inspired by  examples/stateful/yubikey.sp does.
 
-     As a side effect the core's AKMA action is split into
+     The core's actions re kaf are split into
      ntw_kaf (request + guard), ntw_kaf1 (find-success), ntw_kaf2 (find-fail),
      ntw_kaf3 (outer else); 
 

@@ -2,15 +2,9 @@
    AKMA -- privacy of the patched protocol (success/failure of the Ua*
    reply is indistinguishable), single session.
 
-   VERIFIED: checks end-to-end on Squirrel master, commit ebef0ac
-   (2026-09-29)
+   done in the current version of  Squirrel (commit ebef0ac, 29 Sept 2026)
 
-   no admits, no auxiliary trace-ordering axioms. 
-
-   the only
-   assumptions are the game below and the [any] equalities (ok_not_ko,
-   dec_enc_ok, af_id_conv).
-
+  
    Game: left-or-right indistinguishability (LOR-CPA, Bellare et al.
    FOCS'97), stated as in the shipped example examples/crypto/nsl.sp.
    The oracle enc(x0,x1) returns encI (diff(x0,x1)) r k, which matches the
@@ -230,7 +224,7 @@ system (
 (* Single-session, non-interleaving scheduling facts: the prior-phase      *)
 (* Registration / UE-init writes are not interleaved before the AF reply   *)
 *)
-(* No ordering axioms are needed any more: the game's only secret is now the
+(* No ordering axioms are needed any more: the game's only secret is the
    key k = ue_key(supi1), which occurs in the protocol solely inside the encI
    term at core_four1 (i.e. solely inside an oracle call). *)
 
